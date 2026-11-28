@@ -405,10 +405,13 @@ const map = L.map('map', {
   tap: false // use click events for consistency
 });
 
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a>',
-  maxZoom: 19
-}).addTo(map);
+const hydro=L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSHydroCached/MapServer/tile/{z}/{y}/{x}',{attribution:'USGS National Map',maxNativeZoom:16,maxZoom:19});
+const topo=L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{attribution:'© OpenTopoMap, © OpenStreetMap',maxNativeZoom:17,maxZoom:19,subdomains:'abc'});
+const osm=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap',maxZoom:19});
+let tileErrs=0;
+hydro.on('tileerror',()=>{ if(++tileErrs===6 && map.hasLayer(hydro)){ map.removeLayer(hydro); topo.addTo(map); showToast('Waterway map unavailable, using Topo'); } });
+hydro.addTo(map);
+L.control.layers({'Waterways (USGS)':hydro,'Topo':topo,'Streets':osm},null,{position:'topright'}).addTo(map);
 
 // ── State ──
 let points = [];
@@ -639,11 +642,11 @@ async function doSearch(){
   const b=map.getBounds();
   const vb=[b.getWest(),b.getNorth(),b.getEast(),b.getSouth()].join(',');
   try{
-    const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&viewbox='+vb+'&q='+encodeURIComponent(q));
+    const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&polygon_geojson=1&polygon_threshold=0.0003&viewbox='+vb+'&q='+encodeURIComponent(q));
     const d=await r.json(); resEl.innerHTML='';
     if(!d.length){ showToast('No results'); resEl.style.display='none'; return; }
-    d.forEach(x=>{ const row=document.createElement('div'); row.textContent=x.display_name;
-      row.onclick=()=>{ const bb=x.boundingbox; resEl.style.display='none';
+    d.forEach(x=>{ const row=document.createElement('div'); row.textContent=(x.class==='waterway'?'〰 ':'')+x.display_name;
+      row.onclick=()=>{ const bb=x.boundingbox; resEl.style.display='none'; highlight(x.geojson);
         if(bb) map.fitBounds([[+bb[0],+bb[2]],[+bb[1],+bb[3]]],{maxZoom:15}); else map.setView([+x.lat,+x.lon],13); };
       resEl.appendChild(row); });
     resEl.style.display='block';
@@ -653,6 +656,17 @@ document.getElementById('goBtn').onclick=doSearch;
 qEl.addEventListener('keydown',e=>{ if(e.key==='Enter') doSearch(); });
 map.on('click',()=>{ resEl.style.display='none'; });
 
+let hl=null;
+function highlight(g){
+  if(hl){ map.removeLayer(hl); hl=null; }
+  if(!g||!/Line|Polygon/.test(g.type)) return;
+  hl=L.layerGroup([
+    L.geoJSON(g,{interactive:false,style:{color:'#00e5ff',weight:12,opacity:0.25,fillOpacity:0.05}}),
+    L.geoJSON(g,{interactive:false,style:{color:'#00e5ff',weight:4,opacity:0.95,fillOpacity:0.1}})
+  ]).addTo(map);
+}
+qEl.addEventListener('input',()=>{ if(!qEl.value.trim()&&hl){ map.removeLayer(hl); hl=null; } });
+
 // ── Launches (from OpenStreetMap) ──
 const launchLayer=L.layerGroup().addTo(map);
 let launchesOn=false, launchTimer=null, lastKey='';
@@ -660,21 +674,33 @@ function kind(t){ if(t.leisure==='slipway') return 'Boat ramp'; if(t.amenity==='
 document.getElementById('launchBtn').onclick=()=>{
   launchesOn=!launchesOn;
   document.getElementById('launchBtn').classList.toggle('on',launchesOn);
-  if(launchesOn){ if(map.getZoom()<11) showToast('Zoom in to see launches'); loadLaunches(); }
+  if(launchesOn){ if(map.getZoom()<10) showToast('Zoom in a bit to see launches'); loadLaunches(); }
   else { launchLayer.clearLayers(); lastKey=''; }
 };
 map.on('moveend',()=>{ if(!launchesOn) return; clearTimeout(launchTimer); launchTimer=setTimeout(loadLaunches,700); });
+const OVERPASS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+async function overpass(q){
+  let err;
+  for(const u of OVERPASS){
+    try{
+      const c=new AbortController(), t=setTimeout(()=>c.abort(),20000);
+      const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q),signal:c.signal});
+      clearTimeout(t);
+      if(r.ok) return await r.json();
+      err=new Error('HTTP '+r.status);
+    }catch(e){ err=e; }
+  }
+  throw err;
+}
 async function loadLaunches(){
-  if(map.getZoom()<11){ launchLayer.clearLayers(); lastKey=''; return; }
+  if(map.getZoom()<10){ launchLayer.clearLayers(); lastKey=''; return; }
   const b=map.getBounds();
   const bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(n=>n.toFixed(4)).join(',');
   if(bb===lastKey) return; lastKey=bb;
   const q='[out:json][timeout:20];(nwr["leisure"="slipway"]('+bb+');nwr["waterway"="access_point"]('+bb+');nwr["canoe"~"put_in|take_out|access_point"]('+bb+');nwr["amenity"="boat_rental"]('+bb+'););out center tags 150;';
   try{
     showToast('Loading launches…');
-    const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});
-    if(!r.ok) throw new Error('bad');
-    const d=await r.json(); launchLayer.clearLayers(); let n=0;
+    const d=await overpass(q); launchLayer.clearLayers(); let n=0;
     d.elements.forEach(el=>{
       const lat=el.lat??(el.center&&el.center.lat), lon=el.lon??(el.center&&el.center.lon);
       if(lat==null||lon==null) return; n++;
@@ -686,7 +712,7 @@ async function loadLaunches(){
       L.circleMarker([lat,lon],{radius:8,color:'#fff',weight:2,fillColor:'#2fa36b',fillOpacity:1}).bindPopup(box).addTo(launchLayer);
     });
     showToast(n+' launch'+(n===1?'':'es')+' found');
-  }catch(e){ lastKey=''; showToast('Launch lookup failed'); }
+  }catch(e){ lastKey=''; showToast('Launch lookup failed, try again'); }
 }
 
 // ── Saved routes ──
