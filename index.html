@@ -124,7 +124,7 @@
   /* ── Distance Panel ── */
   .dist-panel {
     position: absolute;
-    top: calc(68px + env(safe-area-inset-top, 0px));
+    top: calc(120px + env(safe-area-inset-top, 0px));
     left: 50%;
     transform: translateX(-50%);
     z-index: 900;
@@ -325,6 +325,25 @@
     box-shadow: 0 0 8px rgba(74,155,181,0.7);
     width: 13px; height: 13px;
   }
+
+  .searchbar{position:relative;display:flex;gap:6px;padding:8px 12px;background:var(--ink);z-index:1000;flex-shrink:0;border-bottom:1px solid rgba(74,155,181,0.2)}
+  .searchbar input{flex:1;min-width:0;font:16px 'DM Mono',monospace;color:var(--white);background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:8px 10px;outline:none}
+  .searchbar input::placeholder{color:rgba(245,240,232,0.4)}
+  .chip{font:500 0.65rem 'DM Mono',monospace;letter-spacing:.05em;color:var(--sand);background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:0 10px;cursor:pointer;white-space:nowrap}
+  .chip.on{background:#2fa36b;color:#fff;border-color:#2fa36b}
+  #results{position:absolute;left:12px;right:12px;top:100%;background:var(--panel);border:1px solid rgba(74,155,181,0.35);border-radius:8px;display:none;max-height:240px;overflow:auto;z-index:1100}
+  #results div{padding:10px 12px;font-size:.72rem;border-bottom:1px solid rgba(255,255,255,0.06);cursor:pointer}
+  .bottom-bar .btn{padding:10px 11px}
+  .sheet{position:fixed;left:0;right:0;bottom:0;max-height:65%;overflow:auto;background:var(--ink);border-top:1px solid var(--water);border-radius:16px 16px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom,0px));z-index:1200;transform:translateY(105%);transition:transform .25s ease}
+  .sheet.open{transform:translateY(0)}
+  .sheet-head{display:flex;justify-content:space-between;align-items:center;font-family:'Playfair Display',serif;font-size:1.1rem;margin-bottom:10px}
+  .sheet-head button{background:none;border:none;color:var(--white);font-size:1.2rem;cursor:pointer}
+  .rt{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.08)}
+  .rt-info{flex:1;min-width:0}.rt-name{font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rt-meta{font-size:.62rem;color:var(--sand-dark);margin-top:2px}
+  .rt .btn{padding:8px 10px}.empty{font-size:.72rem;color:rgba(245,240,232,.5);padding:10px 0}
+  .leaflet-popup-content{font-family:'DM Mono',monospace;font-size:12px;color:#0d1f2d}
+  .leaflet-popup-content button{margin-top:6px;font:500 11px 'DM Mono',monospace;padding:6px 10px;border:none;border-radius:6px;background:#2a6b8a;color:#fff;cursor:pointer}
 </style>
 </head>
 <body>
@@ -342,6 +361,12 @@
   </div>
 </header>
 
+<div class="searchbar">
+  <input id="q" type="search" placeholder="Search a river, town, or place" enterkeyhint="search" autocomplete="off">
+  <button class="chip" id="goBtn">Go</button>
+  <button class="chip" id="launchBtn">⚓ Launches</button>
+  <div id="results"></div>
+</div>
 <div id="map"></div>
 
 <div class="dist-panel hidden" id="distPanel">
@@ -360,8 +385,14 @@
 <div class="bottom-bar">
   <button class="btn btn-undo" onclick="undoLast()">↩ Undo</button>
   <button class="btn btn-clear" onclick="clearRoute()">✕ Clear</button>
-  <span class="pt-count" id="ptCount">0 pts</span>
-  <button class="btn btn-export" onclick="copyRoute()">Copy Route</button>
+  <span class="pt-count" id="ptCount" style="display:none">0 pts</span>
+  <button class="btn btn-export" onclick="saveCurrent()">Save</button>
+  <button class="btn btn-undo" onclick="openSheet()">Routes</button>
+</div>
+<div class="sheet" id="sheet">
+  <div class="sheet-head"><span>Saved routes</span><button onclick="closeSheet()">✕</button></div>
+  <div id="routeList"></div>
+  <button class="btn btn-undo" style="margin-top:12px;width:100%" onclick="copyRoute()">Copy current route</button>
 </div>
 
 <script>
@@ -600,6 +631,92 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
 
+
+// ── Search ──
+const qEl=document.getElementById('q'), resEl=document.getElementById('results');
+async function doSearch(){
+  const q=qEl.value.trim(); if(!q) return;
+  const b=map.getBounds();
+  const vb=[b.getWest(),b.getNorth(),b.getEast(),b.getSouth()].join(',');
+  try{
+    const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&viewbox='+vb+'&q='+encodeURIComponent(q));
+    const d=await r.json(); resEl.innerHTML='';
+    if(!d.length){ showToast('No results'); resEl.style.display='none'; return; }
+    d.forEach(x=>{ const row=document.createElement('div'); row.textContent=x.display_name;
+      row.onclick=()=>{ const bb=x.boundingbox; resEl.style.display='none';
+        if(bb) map.fitBounds([[+bb[0],+bb[2]],[+bb[1],+bb[3]]],{maxZoom:15}); else map.setView([+x.lat,+x.lon],13); };
+      resEl.appendChild(row); });
+    resEl.style.display='block';
+  }catch(e){ showToast('Search failed (offline?)'); }
+}
+document.getElementById('goBtn').onclick=doSearch;
+qEl.addEventListener('keydown',e=>{ if(e.key==='Enter') doSearch(); });
+map.on('click',()=>{ resEl.style.display='none'; });
+
+// ── Launches (from OpenStreetMap) ──
+const launchLayer=L.layerGroup().addTo(map);
+let launchesOn=false, launchTimer=null, lastKey='';
+function kind(t){ if(t.leisure==='slipway') return 'Boat ramp'; if(t.amenity==='boat_rental') return 'Boat rental'; return 'Paddle access'; }
+document.getElementById('launchBtn').onclick=()=>{
+  launchesOn=!launchesOn;
+  document.getElementById('launchBtn').classList.toggle('on',launchesOn);
+  if(launchesOn){ if(map.getZoom()<11) showToast('Zoom in to see launches'); loadLaunches(); }
+  else { launchLayer.clearLayers(); lastKey=''; }
+};
+map.on('moveend',()=>{ if(!launchesOn) return; clearTimeout(launchTimer); launchTimer=setTimeout(loadLaunches,700); });
+async function loadLaunches(){
+  if(map.getZoom()<11){ launchLayer.clearLayers(); lastKey=''; return; }
+  const b=map.getBounds();
+  const bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(n=>n.toFixed(4)).join(',');
+  if(bb===lastKey) return; lastKey=bb;
+  const q='[out:json][timeout:20];(nwr["leisure"="slipway"]('+bb+');nwr["waterway"="access_point"]('+bb+');nwr["canoe"~"put_in|take_out|access_point"]('+bb+');nwr["amenity"="boat_rental"]('+bb+'););out center tags 150;';
+  try{
+    showToast('Loading launches…');
+    const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});
+    if(!r.ok) throw new Error('bad');
+    const d=await r.json(); launchLayer.clearLayers(); let n=0;
+    d.elements.forEach(el=>{
+      const lat=el.lat??(el.center&&el.center.lat), lon=el.lon??(el.center&&el.center.lon);
+      if(lat==null||lon==null) return; n++;
+      const t=el.tags||{}, box=document.createElement('div');
+      const nm=document.createElement('strong'); nm.textContent=t.name||kind(t); box.appendChild(nm);
+      const ty=document.createElement('div'); ty.textContent=kind(t); box.appendChild(ty);
+      const bt=document.createElement('button'); bt.textContent='Add to route';
+      bt.onclick=()=>{ addPoint(L.latLng(lat,lon)); dismissHint(); map.closePopup(); }; box.appendChild(bt);
+      L.circleMarker([lat,lon],{radius:8,color:'#fff',weight:2,fillColor:'#2fa36b',fillOpacity:1}).bindPopup(box).addTo(launchLayer);
+    });
+    showToast(n+' launch'+(n===1?'':'es')+' found');
+  }catch(e){ lastKey=''; showToast('Launch lookup failed'); }
+}
+
+// ── Saved routes ──
+function getRoutes(){ try{ return JSON.parse(localStorage.getItem('rm-routes')||'[]'); }catch(e){ return []; } }
+function putRoutes(r){ try{ localStorage.setItem('rm-routes',JSON.stringify(r)); }catch(e){ showToast('Could not save'); } }
+function saveCurrent(){
+  if(points.length<2){ showToast('Draw a route first'); return; }
+  const name=prompt('Name this route:','Route '+(getRoutes().length+1)); if(!name) return;
+  const r=getRoutes();
+  r.unshift({id:Date.now(),name:name.trim().slice(0,60),miles:totalDistance(),date:new Date().toISOString(),pts:points.map(p=>[+p.lat.toFixed(6),+p.lng.toFixed(6)])});
+  putRoutes(r); showToast('Saved ✓');
+}
+function renderRoutes(){
+  const list=document.getElementById('routeList'); list.innerHTML=''; const rs=getRoutes();
+  if(!rs.length){ const e=document.createElement('div'); e.className='empty'; e.textContent='No saved routes yet. Draw one and tap Save.'; list.appendChild(e); return; }
+  rs.forEach(r=>{
+    const row=document.createElement('div'); row.className='rt';
+    const info=document.createElement('div'); info.className='rt-info';
+    const n=document.createElement('div'); n.className='rt-name'; n.textContent=r.name;
+    const m=document.createElement('div'); m.className='rt-meta'; m.textContent=r.miles.toFixed(2)+' mi · '+(r.miles*1.60934).toFixed(2)+' km · '+new Date(r.date).toLocaleDateString();
+    info.append(n,m);
+    const ld=document.createElement('button'); ld.className='btn btn-export'; ld.textContent='Load';
+    ld.onclick=()=>{ while(points.length) undoLast(); r.pts.forEach(c=>addPoint(L.latLng(c[0],c[1]))); map.fitBounds(L.latLngBounds(r.pts),{padding:[40,40]}); dismissHint(); closeSheet(); };
+    const dl=document.createElement('button'); dl.className='btn btn-clear'; dl.textContent='✕';
+    dl.onclick=()=>{ if(confirm('Delete "'+r.name+'"?')){ putRoutes(getRoutes().filter(x=>x.id!==r.id)); renderRoutes(); } };
+    row.append(info,ld,dl); list.appendChild(row);
+  });
+}
+function openSheet(){ renderRoutes(); document.getElementById('sheet').classList.add('open'); }
+function closeSheet(){ document.getElementById('sheet').classList.remove('open'); }
 </script>
 </body>
 </html>
