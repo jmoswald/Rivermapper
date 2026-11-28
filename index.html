@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0d1f2d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="River Mapper">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>River Mapper</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #0d1f2d;
+    --water: #2a6b8a;
+    --water-light: #4a9bb5;
+    --water-pale: #c8e6f0;
+    --sand: #e8dcc8;
+    --sand-dark: #c4aa82;
+    --accent: #e05c2a;
+    --accent-light: #f08060;
+    --white: #f5f0e8;
+    --panel: rgba(13, 31, 45, 0.92);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'DM Mono', monospace;
+    background: var(--ink);
+    color: var(--white);
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    touch-action: manipulation;
+  }
+
+  /* ── Header ── */
+  header {
+    background: var(--ink);
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid rgba(74,155,181,0.25);
+    z-index: 1000;
+    flex-shrink: 0;
+  }
+
+  .logo {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .logo-title {
+    font-family: 'Playfair Display', serif;
+    font-size: 1.3rem;
+    font-weight: 700;
+    color: var(--white);
+    letter-spacing: -0.02em;
+  }
+
+  .logo-sub {
+    font-size: 0.6rem;
+    color: var(--water-light);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    opacity: 0.8;
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* ── Mode Toggle ── */
+  .mode-toggle {
+    display: flex;
+    background: rgba(255,255,255,0.07);
+    border-radius: 20px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .mode-btn {
+    font-family: 'DM Mono', monospace;
+    font-size: 0.62rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    padding: 5px 10px;
+    border-radius: 16px;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    color: rgba(245,240,232,0.5);
+    background: transparent;
+  }
+
+  .mode-btn.active {
+    background: var(--water);
+    color: var(--white);
+    box-shadow: 0 1px 6px rgba(42,107,138,0.5);
+  }
+
+  /* ── Map ── */
+  #map {
+    flex: 1;
+    width: 100%;
+    cursor: crosshair;
+    z-index: 1;
+  }
+
+  #map.pan-mode { cursor: grab; }
+  #map.pan-mode:active { cursor: grabbing; }
+
+  /* ── Distance Panel ── */
+  .dist-panel {
+    position: absolute;
+    top: calc(68px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 900;
+    background: var(--panel);
+    border: 1px solid rgba(74,155,181,0.35);
+    border-radius: 12px;
+    padding: 10px 18px;
+    text-align: center;
+    backdrop-filter: blur(12px);
+    min-width: 180px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.4);
+    pointer-events: none;
+    transition: opacity 0.3s;
+  }
+
+  .dist-label {
+    font-size: 0.55rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--water-light);
+    margin-bottom: 2px;
+  }
+
+  .dist-value {
+    font-family: 'Playfair Display', serif;
+    font-size: 1.9rem;
+    font-weight: 700;
+    color: var(--white);
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+
+  .dist-unit {
+    font-size: 0.7rem;
+    color: var(--sand-dark);
+    margin-top: 2px;
+  }
+
+  .dist-panel.hidden { opacity: 0; pointer-events: none; }
+
+  /* ── Bottom Controls ── */
+  .bottom-bar {
+    background: var(--ink);
+    border-top: 1px solid rgba(74,155,181,0.2);
+    padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    z-index: 1000;
+    flex-shrink: 0;
+  }
+
+  .btn {
+    font-family: 'DM Mono', monospace;
+    font-size: 0.7rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    flex-shrink: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn-undo {
+    background: rgba(255,255,255,0.07);
+    color: var(--sand);
+    border: 1px solid rgba(255,255,255,0.1);
+  }
+  .btn-undo:active { background: rgba(255,255,255,0.14); transform: scale(0.96); }
+
+  .btn-clear {
+    background: rgba(224,92,42,0.12);
+    color: var(--accent-light);
+    border: 1px solid rgba(224,92,42,0.25);
+  }
+  .btn-clear:active { background: rgba(224,92,42,0.25); transform: scale(0.96); }
+
+  .btn-export {
+    background: var(--water);
+    color: var(--white);
+    border: 1px solid var(--water-light);
+    flex: 1;
+    text-align: center;
+  }
+  .btn-export:active { background: var(--water-light); transform: scale(0.96); }
+
+  /* ── Point counter ── */
+  .pt-count {
+    font-size: 0.6rem;
+    color: rgba(200,230,240,0.5);
+    letter-spacing: 0.1em;
+    white-space: nowrap;
+  }
+
+  /* ── Toast ── */
+  .toast {
+    position: absolute;
+    bottom: 90px;
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    background: var(--panel);
+    border: 1px solid rgba(74,155,181,0.3);
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 0.68rem;
+    letter-spacing: 0.06em;
+    color: var(--water-pale);
+    z-index: 950;
+    opacity: 0;
+    transition: all 0.3s ease;
+    pointer-events: none;
+    white-space: nowrap;
+    backdrop-filter: blur(8px);
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* ── Onboarding hint ── */
+  .hint {
+    position: absolute;
+    bottom: 90px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 800;
+    background: rgba(13,31,45,0.85);
+    border: 1px solid rgba(74,155,181,0.2);
+    border-radius: 10px;
+    padding: 10px 16px;
+    text-align: center;
+    backdrop-filter: blur(8px);
+    pointer-events: none;
+    transition: opacity 0.5s ease;
+    white-space: nowrap;
+  }
+  .hint.gone { opacity: 0; }
+  .hint-line1 {
+    font-size: 0.65rem;
+    color: var(--water-light);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .hint-line2 {
+    font-size: 0.58rem;
+    color: rgba(245,240,232,0.45);
+    margin-top: 3px;
+    letter-spacing: 0.06em;
+  }
+
+  /* ── Leaflet overrides ── */
+  .leaflet-control-zoom {
+    border: none !important;
+    box-shadow: none !important;
+    margin-bottom: 6px !important;
+    margin-right: 10px !important;
+  }
+  .leaflet-control-zoom a {
+    background: var(--panel) !important;
+    color: var(--water-light) !important;
+    border: 1px solid rgba(74,155,181,0.3) !important;
+    font-family: 'DM Mono', monospace !important;
+    font-size: 1rem !important;
+    width: 34px !important;
+    height: 34px !important;
+    line-height: 32px !important;
+    border-radius: 6px !important;
+    margin-bottom: 4px !important;
+    backdrop-filter: blur(8px);
+  }
+  .leaflet-control-zoom a:hover {
+    background: rgba(42,107,138,0.6) !important;
+    color: var(--white) !important;
+  }
+  .leaflet-control-attribution {
+    font-size: 9px !important;
+    background: rgba(13,31,45,0.7) !important;
+    color: rgba(200,230,240,0.4) !important;
+    padding: 2px 6px !important;
+    backdrop-filter: blur(4px);
+  }
+  .leaflet-control-attribution a { color: rgba(74,155,181,0.6) !important; }
+
+  /* marker dot */
+  .route-dot {
+    width: 10px; height: 10px;
+    background: var(--accent);
+    border: 2px solid var(--white);
+    border-radius: 50%;
+    box-shadow: 0 0 6px rgba(224,92,42,0.6);
+  }
+  .route-dot.first {
+    background: var(--water-light);
+    box-shadow: 0 0 8px rgba(74,155,181,0.7);
+    width: 13px; height: 13px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <span class="logo-title">River Mapper</span>
+    <span class="logo-sub">Distance</span>
+  </div>
+  <div class="header-right">
+    <div class="mode-toggle">
+      <button class="mode-btn active" id="drawBtn" onclick="setMode('draw')">Draw</button>
+      <button class="mode-btn" id="panBtn" onclick="setMode('pan')">Pan</button>
+    </div>
+  </div>
+</header>
+
+<div id="map"></div>
+
+<div class="dist-panel hidden" id="distPanel">
+  <div class="dist-label">Total Distance</div>
+  <div class="dist-value" id="distValue">0.0</div>
+  <div class="dist-unit" id="distUnit">miles</div>
+</div>
+
+<div class="hint" id="hint">
+  <div class="hint-line1">Tap along the river to draw your route</div>
+  <div class="hint-line2">Switch to Pan mode to scroll the map</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="bottom-bar">
+  <button class="btn btn-undo" onclick="undoLast()">↩ Undo</button>
+  <button class="btn btn-clear" onclick="clearRoute()">✕ Clear</button>
+  <span class="pt-count" id="ptCount">0 pts</span>
+  <button class="btn btn-export" onclick="copyRoute()">Copy Route</button>
+</div>
+
+<script>
+// ── Map init ──
+const map = L.map('map', {
+  center: [41.5, -89.5], // Midwest default
+  zoom: 8,
+  zoomControl: true,
+  attributionControl: true,
+  tap: false // use click events for consistency
+});
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a>',
+  maxZoom: 19
+}).addTo(map);
+
+// ── State ──
+let points = [];
+let markers = [];
+let polyline = null;
+let mode = 'draw';
+let hintGone = false;
+
+// ── Mode switching ──
+function setMode(m) {
+  mode = m;
+  const mapEl = document.getElementById('map');
+  if (m === 'draw') {
+    map.dragging.disable();
+    map.touchZoom.enable();
+    map.doubleClickZoom.disable();
+    mapEl.classList.remove('pan-mode');
+    document.getElementById('drawBtn').classList.add('active');
+    document.getElementById('panBtn').classList.remove('active');
+  } else {
+    map.dragging.enable();
+    map.touchZoom.enable();
+    map.doubleClickZoom.enable();
+    mapEl.classList.add('pan-mode');
+    document.getElementById('panBtn').classList.add('active');
+    document.getElementById('drawBtn').classList.remove('active');
+  }
+}
+
+// Start in draw mode with dragging disabled
+map.dragging.disable();
+map.doubleClickZoom.disable();
+
+// ── Click handler ──
+map.on('click', function(e) {
+  if (mode !== 'draw') return;
+  dismissHint();
+  addPoint(e.latlng);
+});
+
+function addPoint(latlng) {
+  points.push(latlng);
+
+  // Create marker
+  const isFirst = points.length === 1;
+  const dotEl = document.createElement('div');
+  dotEl.className = 'route-dot' + (isFirst ? ' first' : '');
+  const icon = L.divIcon({ html: dotEl, className: '', iconSize: isFirst ? [13,13] : [10,10], iconAnchor: isFirst ? [6,6] : [5,5] });
+  const marker = L.marker(latlng, { icon, interactive: false }).addTo(map);
+  markers.push(marker);
+
+  // Update polyline
+  if (polyline) map.removeLayer(polyline);
+  if (points.length > 1) {
+    polyline = L.polyline(points, {
+      color: '#4a9bb5',
+      weight: 3.5,
+      opacity: 0.9,
+      lineJoin: 'round',
+      lineCap: 'round',
+      dashArray: null
+    }).addTo(map);
+  }
+
+  updateDistance();
+  updateCounter();
+}
+
+// ── Distance ──
+function haversine(a, b) {
+  const R = 3958.8; // miles
+  const dLat = (b.lat - a.lat) * Math.PI / 180;
+  const dLon = (b.lng - a.lng) * Math.PI / 180;
+  const sinLat = Math.sin(dLat / 2);
+  const sinLon = Math.sin(dLon / 2);
+  const h = sinLat * sinLat +
+    Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * sinLon * sinLon;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function totalDistance() {
+  let d = 0;
+  for (let i = 1; i < points.length; i++) d += haversine(points[i-1], points[i]);
+  return d;
+}
+
+function updateDistance() {
+  const panel = document.getElementById('distPanel');
+  const val = document.getElementById('distValue');
+  const unit = document.getElementById('distUnit');
+  if (points.length < 2) { panel.classList.add('hidden'); return; }
+  panel.classList.remove('hidden');
+  const miles = totalDistance();
+  if (miles < 1) {
+    val.textContent = (miles * 5280).toFixed(0);
+    unit.textContent = 'feet';
+  } else {
+    val.textContent = miles.toFixed(2);
+    unit.textContent = 'miles  ·  ' + (miles * 1.60934).toFixed(2) + ' km';
+  }
+}
+
+function updateCounter() {
+  document.getElementById('ptCount').textContent = points.length + ' pt' + (points.length !== 1 ? 's' : '');
+}
+
+// ── Undo ──
+function undoLast() {
+  if (points.length === 0) return;
+  points.pop();
+  const m = markers.pop();
+  map.removeLayer(m);
+  if (polyline) { map.removeLayer(polyline); polyline = null; }
+  if (points.length > 1) {
+    polyline = L.polyline(points, { color: '#4a9bb5', weight: 3.5, opacity: 0.9, lineJoin: 'round', lineCap: 'round' }).addTo(map);
+  }
+  updateDistance();
+  updateCounter();
+}
+
+// ── Clear ──
+function clearRoute() {
+  if (points.length === 0) return;
+  points = [];
+  markers.forEach(m => map.removeLayer(m));
+  markers = [];
+  if (polyline) { map.removeLayer(polyline); polyline = null; }
+  document.getElementById('distPanel').classList.add('hidden');
+  updateCounter();
+  showToast('Route cleared');
+}
+
+// ── Copy route ──
+function copyRoute() {
+  if (points.length < 2) { showToast('Draw a route first'); return; }
+  const miles = totalDistance();
+  const km = miles * 1.60934;
+  const lines = [
+    'River Mapper Route',
+    '──────────────────',
+    `Distance: ${miles.toFixed(2)} mi / ${km.toFixed(2)} km`,
+    `Points: ${points.length}`,
+    '',
+    'Waypoints (lat, lng):',
+    ...points.map((p, i) => `  ${i+1}. ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`)
+  ];
+  const text = lines.join('\n');
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).then(() => showToast('Copied to clipboard ✓'));
+  } else {
+    // fallback
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); showToast('Copied to clipboard ✓'); }
+    catch(e) { showToast('Copy failed — try manually'); }
+    document.body.removeChild(ta);
+  }
+}
+
+// ── Toast ──
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+// ── Hint ──
+function dismissHint() {
+  if (hintGone) return;
+  hintGone = true;
+  document.getElementById('hint').classList.add('gone');
+  setTimeout(() => document.getElementById('hint').style.display = 'none', 600);
+}
+
+// ── Unit toggle (tap distance panel) ──
+let showingKm = false;
+document.getElementById('distPanel').style.pointerEvents = 'auto';
+document.getElementById('distPanel').addEventListener('click', () => {
+  if (points.length < 2) return;
+  const miles = totalDistance();
+  const val = document.getElementById('distValue');
+  const unit = document.getElementById('distUnit');
+  showingKm = !showingKm;
+  if (showingKm) {
+    const km = miles * 1.60934;
+    val.textContent = km.toFixed(2);
+    unit.textContent = 'km  ·  tap for miles';
+  } else {
+    if (miles < 1) {
+      val.textContent = (miles * 5280).toFixed(0);
+      unit.textContent = 'feet';
+    } else {
+      val.textContent = miles.toFixed(2);
+      unit.textContent = 'miles  ·  ' + (miles * 1.60934).toFixed(2) + ' km';
+    }
+  }
+});
+
+// ── Prevent accidental map zoom on double-tap when drawing ──
+map.on('dblclick', function(e) {
+  if (mode === 'draw') L.DomEvent.stopPropagation(e);
+});
+
+// Initialize counter
+updateCounter();
+
+// ── Save route between sessions ──
+function saveRoute(){ try{ localStorage.setItem('rm-route', JSON.stringify(points.map(p=>[p.lat,p.lng]))); }catch(e){} }
+(function restore(){
+  try{
+    const saved = JSON.parse(localStorage.getItem('rm-route')||'[]');
+    if(saved.length){ saved.forEach(c=>addPoint(L.latLng(c[0],c[1]))); dismissHint(); map.fitBounds(L.latLngBounds(saved)); }
+  }catch(e){}
+})();
+const _u=updateCounter; updateCounter=function(){ _u(); saveRoute(); };
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+
+</script>
+</body>
+</html>
